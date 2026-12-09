@@ -1,0 +1,146 @@
+<!DOCTYPE html>
+<html lang="ru"><head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Админ-панель</title>
+<meta name="claude:search" content="Админ-панель Telegram-бота и мини-приложения: статистика, игроки, выдача звёзд, бан, промокоды, подарки, рассылка и приветствие бота.">
+<style>
+:root{--bg:#f4f5f7;--card:#fff;--ink:#14161a;--mut:#6b7280;--line:#e5e7eb;--acc:#2563eb;--bad:#dc2626;--ok:#16a34a}
+@media(prefers-color-scheme:dark){:root:not([data-theme=light]){--bg:#0e1013;--card:#171a1f;--ink:#e8eaed;--mut:#9aa1ab;--line:#272b32;--acc:#5b9bff;--bad:#f87171;--ok:#4ade80}}
+:root[data-theme=dark]{--bg:#0e1013;--card:#171a1f;--ink:#e8eaed;--mut:#9aa1ab;--line:#272b32;--acc:#5b9bff;--bad:#f87171;--ok:#4ade80}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.4 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif}
+header{position:sticky;top:0;background:var(--card);border-bottom:1px solid var(--line);padding:10px 14px;display:flex;gap:6px;flex-wrap:wrap;align-items:center;z-index:5}
+header b{margin-right:8px}
+nav button,.btn{background:var(--bg);color:var(--ink);border:1px solid var(--line);border-radius:8px;padding:7px 12px;font:inherit;cursor:pointer}
+nav button.on,.btn.p{background:var(--acc);border-color:var(--acc);color:#fff}.btn.d{color:var(--bad)}
+main{max-width:920px;margin:0 auto;padding:14px}
+.card{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:14px;margin-bottom:14px}
+h3{margin:0 0 10px;font-size:16px}
+input,select,textarea{width:100%;background:var(--bg);color:var(--ink);border:1px solid var(--line);border-radius:8px;padding:8px 10px;font:inherit}
+textarea{min-height:110px;resize:vertical}label{display:block;color:var(--mut);font-size:13px;margin:8px 0 3px}
+.row{display:flex;gap:8px;flex-wrap:wrap}.row>*{flex:1 1 140px}.row .btn{flex:0 0 auto}
+.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:10px}
+.stat{background:var(--bg);border-radius:10px;padding:10px}.stat b{display:block;font-size:22px}.stat span{color:var(--mut);font-size:13px}
+table{width:100%;border-collapse:collapse;font-size:14px}td,th{text-align:left;padding:7px 6px;border-bottom:1px solid var(--line);vertical-align:top}
+th{color:var(--mut);font-weight:500;font-size:12px}.tbl{overflow-x:auto}
+.tag{font-size:12px;padding:2px 7px;border-radius:99px;background:var(--bg);border:1px solid var(--line)}.tag.bad{color:var(--bad)}.tag.ok{color:var(--ok)}
+#toast{position:fixed;left:50%;bottom:20px;transform:translateX(-50%);background:#111;color:#fff;padding:10px 16px;border-radius:10px;opacity:0;pointer-events:none;transition:.2s;max-width:90%}
+#toast.on{opacity:1}#toast.err{background:var(--bad)}.mut{color:var(--mut)}.hide{display:none!important}
+</style></head><body>
+<div id="login" class="card" style="max-width:380px;margin:12vh auto">
+  <h3>Вход в админ-панель</h3><label>Ключ админа (ADMIN_KEY)</label>
+  <input id="key" type="password" autocomplete="current-password"><div style="height:10px"></div>
+  <button class="btn p" id="go" style="width:100%">Войти</button>
+</div>
+<div id="app" class="hide">
+<header><b>🛠 Админка</b><nav id="nav"></nav><span style="flex:1"></span><button class="btn" id="out">Выйти</button></header>
+<main id="main"></main></div>
+<div id="toast"></div>
+<script>
+(function(){
+"use strict";
+var KEY=sessionStorage.getItem("ak")||"",GIFTS=[],tab="stats";
+function $(i){return document.getElementById(i)}
+function h(tag,a,kids){var e=document.createElement(tag);a=a||{};for(var k in a){if(k==="text")e.textContent=a[k];else if(k.slice(0,2)==="on")e[k]=a[k];else if(k==="value")e.value=a[k];else e.setAttribute(k,a[k])}
+ [].concat(kids||[]).forEach(function(c){if(c==null)return;e.appendChild(typeof c==="string"?document.createTextNode(c):c)});return e}
+function toast(t,err){var el=$("toast");el.textContent=t;el.className=(err?"err ":"")+"on";clearTimeout(toast.t);toast.t=setTimeout(function(){el.className=""},3000)}
+function api(method,path,body){
+  return fetch("/admin/api"+path,{method:method,headers:{"X-Admin-Key":KEY,"Content-Type":"application/json"},body:body?JSON.stringify(body):undefined})
+   .then(function(r){return r.json().catch(function(){return{}}).then(function(j){if(!r.ok){if(r.status===401)logout();throw new Error(j.error||("Ошибка "+r.status))}return j})});
+}
+function act(p,ok){return p.then(function(r){toast(ok||"Готово");return r},function(e){toast(e.message,1);throw e})}
+function fmt(ts){return ts?new Date(ts).toLocaleString("ru-RU"):"—"}
+function logout(){sessionStorage.removeItem("ak");KEY="";$("app").classList.add("hide");$("login").classList.remove("hide")}
+function giftOpts(sel){return GIFTS.map(function(g){return h("option",{value:g.id,text:g.emoji+" "+g.name+" ("+g.price+"★)"})})}
+
+var TABS=[["stats","Статистика"],["users","Игроки"],["promos","Промокоды"],["bc","Рассылка"],["tg","TG-подарки"],["set","Приветствие"]];
+function nav(){var n=$("nav");n.innerHTML="";TABS.forEach(function(t){n.appendChild(h("button",{text:t[1],class:t[0]===tab?"on":"",onclick:function(){tab=t[0];nav();render()}}))})}
+function render(){var m=$("main");m.innerHTML="";({stats:vStats,users:vUsers,promos:vPromos,bc:vBc,tg:vTg,set:vSet})[tab](m)}
+
+function vStats(m){api("GET","/stats").then(function(s){GIFTS=s.gifts;
+ var items=[["Игроков",s.users],["Запускали бота",s.started],["Активны за 24ч",s.active_24h],["В бане",s.banned],["Звёзд на балансах",s.balance_total],["Прибыль казино 24ч",s.profit_24h],["Подарков у игроков",s.items]];
+ m.appendChild(h("div",{class:"card"},[h("h3",{text:"Бот: "+(s.bot?"@"+s.bot:"не подключён (проверь BOT_TOKEN)")}),h("div",{class:"grid"},items.map(function(i){return h("div",{class:"stat"},[h("b",{text:String(i[1])}),h("span",{text:i[0]})])}))]))})}
+
+function vUsers(m){
+ var q=h("input",{placeholder:"ID, @username или имя"}),box=h("div");
+ function load(){api("GET","/users?q="+encodeURIComponent(q.value)).then(function(r){box.innerHTML="";
+  var t=h("table",{},[h("tr",{},["ID","Игрок","Баланс","Статус",""].map(function(x){return h("th",{text:x})}))]);
+  r.users.forEach(function(u){t.appendChild(h("tr",{},[h("td",{text:String(u.id)}),h("td",{text:u.name+(u.username?" @"+u.username:"")}),h("td",{text:String(u.balance)+" ★"}),
+   h("td",{},[u.banned?h("span",{class:"tag bad",text:"бан"}):h("span",{class:"tag ok",text:"ок"})]),h("td",{},[h("button",{class:"btn",text:"Открыть",onclick:function(){open(u.id)}})])]))});
+  box.appendChild(h("div",{class:"tbl"},[t]))})}
+ function open(id){api("GET","/users/"+id).then(function(r){var u=r.user,d=$("udlg");if(d)d.remove();
+  var amt=h("input",{type:"number",placeholder:"Сумма ★"}),reason=h("input",{placeholder:"Причина бана (необязательно)"}),gsel=h("select",{},giftOpts()),gcnt=h("input",{type:"number",value:"1",min:"1"});
+  function bal(sign){var v=Math.abs(+amt.value);if(!v)return toast("Введи сумму",1);act(api("POST","/users/"+id+"/balance",{delta:sign*v})).then(function(){open(id);load()})}
+  var card=h("div",{class:"card",id:"udlg"},[h("h3",{text:u.name+" · ID "+u.id}),h("div",{class:"mut",text:"Баланс: "+u.balance+" ★ · был: "+fmt(u.last_seen)+(u.started?"":" · не запускал бота (рассылка не дойдёт)")}),
+   h("label",{text:"Звёзды"}),h("div",{class:"row"},[amt,h("button",{class:"btn p",text:"+ Выдать",onclick:function(){bal(1)}}),h("button",{class:"btn d",text:"− Забрать",onclick:function(){bal(-1)}}),
+    h("button",{class:"btn",text:"Установить",onclick:function(){if(amt.value==="")return;act(api("POST","/users/"+id+"/balance",{set:+amt.value})).then(function(){open(id);load()})}})]),
+   h("label",{text:"Подарок игроку (из каталога игры)"}),h("div",{class:"row"},[gsel,gcnt,h("button",{class:"btn p",text:"Выдать",onclick:function(){act(api("POST","/users/"+id+"/gift",{gift:+gsel.value,count:+gcnt.value})).then(function(){open(id)})}})]),
+   h("label",{text:"Блокировка"}),h("div",{class:"row"},[reason,u.banned?h("button",{class:"btn p",text:"Разбанить",onclick:function(){act(api("POST","/users/"+id+"/ban",{banned:false})).then(function(){open(id);load()})}}):h("button",{class:"btn d",text:"Забанить",onclick:function(){act(api("POST","/users/"+id+"/ban",{banned:true,reason:reason.value})).then(function(){open(id);load()})}})]),
+   h("label",{text:"Подарки на руках ("+r.inventory.length+")"}),h("div",{},r.inventory.length?r.inventory.map(function(i){return h("span",{class:"tag",style:"margin:2px;display:inline-block",text:i.emoji+" "+i.name+" ",onclick:function(){if(confirm("Удалить подарок?"))act(api("DELETE","/inventory/"+i.id)).then(function(){open(id)})}})}):[h("span",{class:"mut",text:"нет (клик по подарку удаляет его)"})]),
+   h("label",{text:"Последние операции"}),h("div",{class:"mut",text:r.ledger.map(function(l){return (l.delta>0?"+":"")+l.delta+" "+l.reason}).join(" · ")||"—"})]);
+  m.insertBefore(card,m.firstChild);card.scrollIntoView({behavior:"smooth"})})}
+ q.onkeydown=function(e){if(e.key==="Enter")load()};
+ var grantTo=h("input",{placeholder:"@username или Telegram ID"}),grantN=h("input",{type:"number",min:"1",placeholder:"Сколько ⭐ выдать"});
+ var grantBtn=h("button",{class:"btn p",text:"Выдать баланс",onclick:function(){
+   var n=Math.trunc(+grantN.value);if(!grantTo.value.trim()||!(n>0))return toast("Укажи пользователя и сумму",1);
+   act(api("POST","/users/lookup",{username:grantTo.value.trim()})).then(function(r){return act(api("POST","/users/"+r.user.id+"/balance",{delta:n}),"Выдано "+n+" ⭐ пользователю "+(r.user.username?"@"+r.user.username:r.user.id)).then(function(){grantTo.value="";grantN.value="";load()})});
+ }});
+ m.appendChild(h("div",{class:"card"},[h("h3",{text:"Быстрая выдача звёзд по username"}),h("div",{class:"row"},[grantTo,grantN,grantBtn]),h("p",{class:"mut",text:"Работает по игрокам, которые уже запускали бота. Выдаваемые звёзды — внутренний баланс мини-приложения, не перевод Telegram Stars на личный кошелёк."})]));
+ m.appendChild(h("div",{class:"card"},[h("h3",{text:"Игроки"}),h("div",{class:"row"},[q,h("button",{class:"btn p",text:"Найти",onclick:load})]),h("div",{style:"height:10px"}),box]));
+ api("GET","/stats").then(function(s){GIFTS=s.gifts});load()}
+
+function vPromos(m){
+ var code=h("input",{placeholder:"КОД, например WELCOME"}),stars=h("input",{type:"number",placeholder:"Звёзды ★",value:"0"}),gift=h("select",{},[h("option",{value:"",text:"без подарка"})].concat(giftOpts())),max=h("input",{type:"number",placeholder:"Макс. активаций (пусто = без лимита)"}),exp=h("input",{type:"datetime-local"}),list=h("div");
+ function load(){api("GET","/promos").then(function(r){list.innerHTML="";var t=h("table",{},[h("tr",{},["Код","★","Подарок","Исп.","До",""].map(function(x){return h("th",{text:x})}))]);
+  r.promos.forEach(function(p){var g=GIFTS.filter(function(x){return x.id===p.gift})[0];t.appendChild(h("tr",{},[h("td",{text:p.code}),h("td",{text:String(p.stars)}),h("td",{text:g?g.emoji+" "+g.name:"—"}),h("td",{text:p.used+(p.max_uses?"/"+p.max_uses:"")}),h("td",{text:p.expires?fmt(p.expires):"—"}),
+   h("td",{},[h("button",{class:"btn d",text:"Удалить",onclick:function(){act(api("DELETE","/promos/"+p.code)).then(load)}})])]))});list.appendChild(h("div",{class:"tbl"},[t]))})}
+ api("GET","/stats").then(function(s){GIFTS=s.gifts;gift.innerHTML="";gift.appendChild(h("option",{value:"",text:"без подарка"}));giftOpts().forEach(function(o){gift.appendChild(o)});load()});
+ m.appendChild(h("div",{class:"card"},[h("h3",{text:"Новый промокод"}),h("div",{class:"row"},[code,stars,gift]),h("div",{class:"row"},[max,exp]),h("div",{style:"height:10px"}),
+  h("button",{class:"btn p",text:"Создать",onclick:function(){act(api("POST","/promos",{code:code.value,stars:+stars.value,gift:gift.value?+gift.value:null,max_uses:max.value?+max.value:null,expires:exp.value||null}),"Промокод создан").then(function(){code.value="";load()})}}),
+  h("p",{class:"mut",text:"Игрок активирует его в боте командой /promo КОД."})]));
+ m.appendChild(h("div",{class:"card"},[h("h3",{text:"Все промокоды"}),list]))}
+
+function vBc(m){
+ var text=h("textarea",{placeholder:'Текст рассылки. HTML: <b>жирный</b>, <i>курсив</i>, <a href="https://...">ссылка</a>, <tg-emoji emoji-id="ID">⭐</tg-emoji>'}),bt=h("input",{placeholder:"Текст кнопки (необязательно)"}),bu=h("input",{placeholder:"https://... ссылка кнопки"}),list=h("div");
+ function load(){api("GET","/broadcasts").then(function(r){list.innerHTML="";var t=h("table",{},[h("tr",{},["#","Когда","Всего","Доставлено","Блок","Ошибки","Статус"].map(function(x){return h("th",{text:x})}))]);
+  r.items.forEach(function(b){t.appendChild(h("tr",{},[h("td",{text:String(b.id)}),h("td",{text:fmt(b.ts)}),h("td",{text:String(b.total)}),h("td",{text:String(b.sent)}),h("td",{text:String(b.blocked)}),h("td",{text:String(b.failed)}),h("td",{text:b.status})]))});list.appendChild(h("div",{class:"tbl"},[t]));
+  if(r.running)setTimeout(function(){if(tab==="bc")load()},2000)})}
+ m.appendChild(h("div",{class:"card"},[h("h3",{text:"Рассылка всем игрокам"}),h("label",{text:"Сообщение (HTML)"}),text,h("div",{class:"row"},[bt,bu]),h("div",{style:"height:10px"}),
+  h("button",{class:"btn p",text:"📣 Разослать всем",onclick:function(){if(!text.value.trim())return toast("Введи текст",1);if(!confirm("Отправить всем, кто запускал бота?"))return;
+   act(api("POST","/broadcast",{text:text.value,button_text:bt.value,button_url:bu.value}),"Рассылка запущена").then(function(){text.value="";load()})}}),
+  h("p",{class:"mut",text:'HTML поддерживается, включая Premium Emoji: <tg-emoji emoji-id="ID">⭐</tg-emoji>. Получат те, кто нажимал /start и не заблокировал бота. Скорость ~25 сообщений/сек.'})]));
+ m.appendChild(h("div",{class:"card"},[h("h3",{text:"История"}),list]));load()}
+
+function vTg(m){
+ var info=h("div",{class:"mut",text:"Загрузка…"}),tgl=h("div"),uidI=h("input",{placeholder:"ID игрока"}),gsel=h("select"),txt=h("input",{placeholder:"Подпись к подарку (до 128 симв.)"}),mapBox=h("div"),biz=h("div"),owned=h("div");
+ api("GET","/stats").then(function(s){GIFTS=s.gifts;return api("GET","/tg/gifts")}).then(function(r){info.textContent="Звёзд на балансе бота: "+(r.stars==null?"неизвестно":r.stars)+" · подарков в каталоге Telegram: "+r.gifts.length;
+  r.gifts.forEach(function(g){gsel.appendChild(h("option",{value:g.id,text:g.emoji+" "+g.stars+"★"+(g.upgrade?" (апгрейд до NFT +"+g.upgrade+"★)":"")+(g.left!=null?" · осталось "+g.left:"")+" · "+g.id.slice(-6)}))});
+  var map={};r.map.forEach(function(x){map[x.gift]=x.tg_gift_id});
+  GIFTS.forEach(function(g){var s=h("select",{},[h("option",{value:"",text:"— не выводится —"})].concat(r.gifts.map(function(t){var o=h("option",{value:t.id,text:t.emoji+" "+t.stars+"★ · "+t.id.slice(-6)});if(map[g.id]===t.id)o.selected=true;return o})));
+   s.onchange=function(){act(api("POST","/tg/map",{gift:g.id,tg_gift_id:s.value}),"Сохранено")};
+   mapBox.appendChild(h("div",{class:"row",style:"margin:5px 0"},[h("div",{text:g.emoji+" "+g.name+" ("+g.price+"★)"}),s]))})
+ }).catch(function(e){info.textContent="Не удалось получить каталог: "+e.message});
+ m.appendChild(h("div",{class:"card"},[h("h3",{text:"Подарки Telegram (через токен бота)"}),info,h("p",{class:"mut",text:"Подарок отправляется со Stars на балансе бота. Пополни баланс бота через @BotFather / Stars."}),
+  h("label",{text:"Отправить подарок игроку"}),h("div",{class:"row"},[uidI,gsel]),txt,h("div",{style:"height:10px"}),
+  h("button",{class:"btn p",text:"🎁 Отправить",onclick:function(){act(api("POST","/tg/send",{user_id:+uidI.value,tg_gift_id:gsel.value,text:txt.value}),"Подарок отправлен")}})]));
+ m.appendChild(h("div",{class:"card"},[h("h3",{text:"Какой подарок игры = какой подарок Telegram"}),h("p",{class:"mut",text:"Нужно для команды /gifts в боте: игрок выводит подарок из инвентаря в настоящий Telegram-подарок."}),mapBox]));
+ var conn=h("select"),offs=h("input",{placeholder:"owned_gift_id"}),to=h("input",{placeholder:"ID получателя"}),sc=h("input",{type:"number",placeholder:"Плата за передачу ★ (если нужна)",value:"0"});
+ api("GET","/tg/business").then(function(r){if(!r.connections.length){biz.appendChild(h("p",{class:"mut",text:"Нет подключений. Подключи бота: Telegram → Настройки → Telegram для бизнеса → Чат-боты, дай право на подарки."}))}
+  r.connections.forEach(function(c){conn.appendChild(h("option",{value:c.id,text:"аккаунт "+c.user_id+(c.can_transfer?"":" (нет права на подарки)")+(c.enabled?"":" [выкл]")}))})});
+ var lst=h("div");
+ m.appendChild(h("div",{class:"card"},[h("h3",{text:"NFT-подарки (Business-аккаунт)"}),biz,h("div",{class:"row"},[conn,h("button",{class:"btn",text:"Показать подарки аккаунта",onclick:function(){if(!conn.value)return;lst.innerHTML="";act(api("GET","/tg/owned?connection="+encodeURIComponent(conn.value)),"Загружено").then(function(r){(r.gifts||[]).forEach(function(g){var nm=(g.gift&&(g.gift.name||g.gift.base_name||g.gift.id))||"подарок";lst.appendChild(h("div",{class:"row",style:"margin:4px 0"},[h("div",{text:(g.type==="unique"?"💎 NFT ":"🎁 ")+nm}),h("button",{class:"btn",text:"выбрать",onclick:function(){offs.value=g.owned_gift_id}})]))});if(!(r.gifts||[]).length)lst.appendChild(h("div",{class:"mut",text:"Подарков нет"}))})}})]),lst,
+  h("label",{text:"Передать подарок / NFT игроку"}),h("div",{class:"row"},[offs,to,sc]),h("div",{style:"height:10px"}),
+  h("button",{class:"btn p",text:"Передать",onclick:function(){if(!confirm("Передать подарок игроку?"))return;act(api("POST","/tg/transfer",{connection:conn.value,owned_gift_id:offs.value,user_id:+to.value,star_count:+sc.value}),"Передано")}})]))}
+
+function vSet(m){api("GET","/settings").then(function(s){
+ var t=h("textarea",{value:s.welcome_text,style:"min-height:180px"}),b=h("input",{value:s.welcome_button}),p=h("input",{value:s.welcome_photo,placeholder:"https://… картинка (необязательно)"}),tid=h("input",{placeholder:"Твой Telegram ID для теста"});
+ function save(){return act(api("POST","/settings",{welcome_text:t.value,welcome_button:b.value,welcome_photo:p.value}),"Сохранено")}
+ m.appendChild(h("div",{class:"card"},[h("h3",{text:"Приветствие бота (/start)"}),h("label",{text:"Текст. {name} — имя игрока. HTML: <b>, <i>, <a>"}),t,h("label",{text:"Текст кнопки"}),b,h("label",{text:"Картинка"}),p,
+  h("p",{class:"mut",text:"Кнопка открывает "+(s.webapp_url||"— WEBAPP_URL не задан —")}),h("div",{class:"row"},[h("button",{class:"btn p",text:"Сохранить",onclick:save}),tid,h("button",{class:"btn",text:"Прислать тест",onclick:function(){save().then(function(){return act(api("POST","/settings/test-welcome",{user_id:+tid.value}),"Отправлено")})}})])]))})}
+
+function enter(){$("login").classList.add("hide");$("app").classList.remove("hide");nav();render()}
+$("go").onclick=function(){KEY=$("key").value.trim();api("GET","/stats").then(function(){sessionStorage.setItem("ak",KEY);enter()}).catch(function(e){toast(e.message,1)})};
+$("key").onkeydown=function(e){if(e.key==="Enter")$("go").click()};
+$("out").onclick=logout;
+if(KEY)api("GET","/stats").then(enter).catch(function(){});
+})();
+</script></body></html>

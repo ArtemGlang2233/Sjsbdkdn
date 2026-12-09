@@ -1,0 +1,21 @@
+import crypto from 'node:crypto';
+import { get, all, run, tx, addBalance, recordResult, now } from './db.js';
+import { ApiError } from './errors.js';
+const bad=(m,s=400)=>{throw new ApiError(s,m)};
+const PRIZES=[['🧸','Мишка',50],['🎂','Торт',100],['🌹','Роза',150],['🏆','Кубок',500],['💎','Алмаз',1000],['👑','Корона',2500]];
+const DURATIONS=[60,300,900,3600];
+const row=id=>get('SELECT * FROM giveaways WHERE id=?',id);
+function settle(id){return tx(()=>{const g=row(id);if(!g||g.status!=='live'||g.ends_at>now())return g;const players=all('SELECT user_id,tickets,stars,name FROM giveaway_players WHERE giveaway_id=? ORDER BY user_id',id);let winner=null;
+ if(players.length){const total=players.reduce((n,p)=>n+p.stars,0);let r=crypto.randomInt(total),sum=0;winner=players.find(p=>(sum+=p.stars)>r)||players.at(-1);addBalance(winner.user_id,g.prize_value,'giveaway:prize:'+id);}
+ if(!players.length)addBalance(g.owner_id,g.prize_value,'giveaway:refund:'+id);
+ else addBalance(g.owner_id,players.reduce((n,p)=>n+p.stars,0),'giveaway:bank:'+id);
+ run('UPDATE giveaways SET status=?,winner_id=?,winner_name=?,settled_at=? WHERE id=?','done',winner?.user_id||null,winner?.name||null,now(),id);
+ if(winner)recordResult(winner.user_id,'giveaway',g.prize_value);
+ return row(id);
+});}
+function publicGame(g,uid){const players=all('SELECT user_id,name,stars,tickets FROM giveaway_players WHERE giveaway_id=? ORDER BY stars DESC',g.id).map(p=>({...p,me:p.user_id===uid}));return {id:g.id,prize:[g.emoji,g.prize_name,g.prize_value],price:g.ticket_price,endsAt:g.ends_at,by:g.owner_id===uid?'me':'other',ownerId:g.owner_id,players,bank:players.reduce((n,p)=>n+p.stars,0),state:g.status,winner:g.winner_name,winIdx:players.findIndex(p=>p.user_id===g.winner_id),winnerId:g.winner_id};}
+export const giveaway={
+ list(uid){all("SELECT id FROM giveaways WHERE status='live' AND ends_at<=?",now()).forEach(x=>settle(x.id));const live=all("SELECT * FROM giveaways WHERE status='live' ORDER BY created_at DESC LIMIT 50").map(g=>publicGame(g,uid));const hist=all("SELECT * FROM giveaways WHERE status='done' ORDER BY settled_at DESC LIMIT 100").map(g=>({...publicGame(g,uid),bank:g.winner_id?all('SELECT COALESCE(SUM(stars),0) n FROM giveaway_players WHERE giveaway_id=?',g.id)[0].n:0,players:all('SELECT user_id,name,stars,tickets FROM giveaway_players WHERE giveaway_id=? ORDER BY stars DESC',g.id).map(p=>({...p,me:p.user_id===uid}))}));return {live,history:hist,balance:get('SELECT balance FROM users WHERE id=?',uid).balance};},
+ create(uid,{prizeIndex,price,durationIndex}){prizeIndex=Number(prizeIndex);price=Number(price);durationIndex=Number(durationIndex);if(!Number.isInteger(prizeIndex)||!PRIZES[prizeIndex])bad('Неверный приз');if(!Number.isInteger(price)||price<5||price>100000)bad('Цена билета должна быть от 5 до 100000');if(!Number.isInteger(durationIndex)||!DURATIONS[durationIndex])bad('Неверная длительность');return tx(()=>{const p=PRIZES[prizeIndex];if(addBalance(uid,-p[2],'giveaway:create')===null)bad('Недостаточно звёзд для создания');const id=crypto.randomBytes(5).toString('hex').toUpperCase(),t=now();run('INSERT INTO giveaways(id,owner_id,emoji,prize_name,prize_value,ticket_price,ends_at,status,created_at) VALUES(?,?,?,?,?,?,?,\'live\',?)',id,uid,p[0],p[1],p[2],price,t+DURATIONS[durationIndex]*1000,t);return {game:publicGame(row(id),uid),balance:get('SELECT balance FROM users WHERE id=?',uid).balance};});},
+ buy(uid,{id,count}){count=Number(count);if(typeof id!=='string'||!Number.isInteger(count)||count<1||count>10000)bad('Неверное количество билетов');return tx(()=>{let g=row(id);if(!g)bad('Розыгрыш не найден',404);if(g.status!=='live'||g.ends_at<=now()){settle(id);bad('Розыгрыш уже завершён',409)}const cost=g.ticket_price*count;if(!Number.isSafeInteger(cost)||addBalance(uid,-cost,'giveaway:ticket:'+id)===null)bad('Недостаточно звёзд');const u=get('SELECT name,username FROM users WHERE id=?',uid),name=u.username?'@'+u.username:u.name;run(`INSERT INTO giveaway_players(giveaway_id,user_id,name,tickets,stars) VALUES(?,?,?,?,?) ON CONFLICT(giveaway_id,user_id) DO UPDATE SET tickets=tickets+excluded.tickets,stars=stars+excluded.stars,name=excluded.name`,id,uid,name,count,cost);return {game:publicGame(row(id),uid),balance:get('SELECT balance FROM users WHERE id=?',uid).balance};});},
+};

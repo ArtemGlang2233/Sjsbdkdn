@@ -1,0 +1,19 @@
+services:
+  - type: web
+    name: miniapp-games
+    runtime: docker
+    plan: free            # для постоянной базы: starter + блок disk ниже
+    healthCheckPath: /health
+    envVars:
+      - key: BOT_TOKEN
+        sync: false       # Render спросит при создании
+      - key: ADMIN_KEY
+        sync: false
+      - key: ADMIN_IDS
+        sync: false
+      - key: DB_PATH
+        value: /app/data/app.db
+    # disk:
+    #   name: data
+    #   mountPath: /app/data
+    #   sizeGB: 1
